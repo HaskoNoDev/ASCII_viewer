@@ -70,6 +70,37 @@ fn load_cjk(probe: char) -> Result<Font, String> {
     )
 }
 
+fn closest_supported_glyph(
+    shades: &[&str],
+    index: usize,
+    is_supported: impl Fn(char) -> bool,
+) -> Option<char> {
+    let glyph_at = |i: usize| shades.get(i)?.chars().next();
+    if let Some(glyph) = glyph_at(index).filter(|&glyph| is_supported(glyph)) {
+        return Some(glyph);
+    }
+
+    for distance in 1..shades.len() {
+        if let Some(glyph) = index
+            .checked_sub(distance)
+            .filter(|&i| i > 0)
+            .and_then(glyph_at)
+            .filter(|&glyph| is_supported(glyph))
+        {
+            return Some(glyph);
+        }
+        if let Some(glyph) = index
+            .checked_add(distance)
+            .filter(|&i| i < shades.len())
+            .and_then(glyph_at)
+            .filter(|&glyph| is_supported(glyph))
+        {
+            return Some(glyph);
+        }
+    }
+    None
+}
+
 impl Atlas {
     /// `base` = width in pixels of a narrow cell; narrow cells are base x 2*base,
     /// full-width (kanji) cells are 2*base x 2*base.
@@ -114,10 +145,11 @@ impl Atlas {
                 if let Some(c) = block_coverage(s) {
                     cov.fill(c);
                 } else if let (Some(f), Some(c)) = (font.as_ref(), s.chars().next()) {
-                    if f.lookup_glyph_index(c) == 0 {
-                        return Err(format!("the selected font has no glyph for '{c}'"));
-                    }
-                    let (m, bmp) = f.rasterize(c, px);
+                    let glyph = closest_supported_glyph(&style.shades, i, |candidate| {
+                        f.lookup_glyph_index(candidate) != 0
+                    })
+                    .unwrap_or(c);
+                    let (m, bmp) = f.rasterize(glyph, px);
                     let x0 = ((cw as f32 - m.advance_width) / 2.0).round() as i32 + m.xmin;
                     let y0 = (baseline - (m.ymin as f32 + m.height as f32)).round() as i32;
                     for row in 0..m.height {
@@ -230,5 +262,25 @@ impl Atlas {
                 }
             }
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::closest_supported_glyph;
+
+    #[test]
+    fn missing_shade_uses_nearest_supported_nonblank_glyph() {
+        let shades = [" ", "一", "二", "三", "龘"];
+        let supported = |glyph| matches!(glyph, '一' | '二' | '三');
+
+        assert_eq!(closest_supported_glyph(&shades, 4, supported), Some('三'));
+    }
+
+    #[test]
+    fn missing_glyph_prefers_the_lower_shade_on_a_tie() {
+        let shades = [" ", "一", "二", "三"];
+        let supported = |glyph| matches!(glyph, '一' | '三');
+
+        assert_eq!(closest_supported_glyph(&shades, 2, supported), Some('一'));
     }
 }
