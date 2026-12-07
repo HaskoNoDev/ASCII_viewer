@@ -1,4 +1,4 @@
-# ASCII_viewer
+# ASCII viewer
 
 A media viewer that plays video and images in ASCII art.
 
